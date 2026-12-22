@@ -3,9 +3,9 @@
 const CLICK_TARGETS = [
   "[data-go]", "[data-year]", "[data-section]", "[data-class]", "[data-day]", "[data-mode]", "[data-lead]", "[data-fday]", "[data-legend]", "[data-demo-day]",
   "[data-open-section]", "[data-open-class]",
-  "#save-class", "#menu-open", "#menu-close", "#menu-x", "#rail-toggle", "#hide-install", "#install-now", "#download", "#print-table", "#export-csv", "#export-ics",
+  "#academy-alert", "#save-class", "#menu-open", "#menu-close", "#menu-x", "#rail-toggle", "#hide-install", "#install-now", "#download", "#print-table", "#export-csv", "#export-ics",
   "#alert-on", "#alert-off", "#ask-alert", "#ask-later", "#share-today", "#share-week", "#share-class", "#copy-class", "#add-calendar", "#join-group",
-  "#report", "#change-class", "#clear-class", "#clear-filter", "#seen-update",
+  "#report", "[data-report]", "#change-class", "#clear-class", "#clear-filter", "#seen-update", "#retry-class",
 ].join(",");
 
 function refreshTable() {
@@ -22,15 +22,41 @@ function closeSearchPops() {
   const top = document.getElementById("top-hits");
   if (top) top.hidden = true;
 }
+// البحث برقم الفصل بيشتغل على طول. البحث بالمادة أو الدكتور أو القاعة محتاج جداول كل الفصول،
+// فبننزّلها مرة واحدة بس لما حد يدوّر بيها (وبتتحفظ على الجهاز بعد كده).
+function searchNeedsAll(raw) {
+  const compact = fold(raw).replace(/\s/g, "");
+  return compact.length >= 2 && !/^\d+$/.test(compact) && !allLecturesReady();
+}
+function fillSearch(box, raw, stillCurrent) {
+  if (!searchNeedsAll(raw)) {
+    box.innerHTML = searchResults(raw);
+    return;
+  }
+  box.innerHTML = `<p class="search-empty muted" role="status">بندوّر في جداول كل الفصول…</p>`;
+  ensureAllLoaded().then((ok) => {
+    if (!stillCurrent()) return;
+    box.innerHTML = ok ? searchResults(raw) : `<p class="search-empty muted">البحث بالمادة أو الدكتور أو القاعة محتاج نت. جرّب تاني، أو ابحث برقم الفصل.</p>`;
+  });
+}
 
 document.body.addEventListener("click", async (event) => {
+  // قفل الإعلان أو فتح لينكه = اتقرا. المثبّت بيفضل مكانه، وفي صفحة الإعلانات ما بنشيلش حاجة
   const dismiss = event.target.closest("[data-dismiss-news]");
   if (dismiss) {
     rememberNews(dismiss.dataset.dismissNews);
     const card = dismiss.closest(".announce");
     const news = card?.parentElement;
-    card?.remove();
-    if (news && !news.querySelector(".announce")) news.remove();
+    if (card && !card.classList.contains("pinned") && !card.closest(".news-page")) {
+      const had = card.contains(document.activeElement);
+      const next = card.nextElementSibling?.querySelector("button, a") || card.previousElementSibling?.querySelector("button, a");
+      card.remove();
+      if (news && !news.querySelector(".announce")) news.remove();
+      else if (had) next?.focus({ preventScroll: true });
+    } else {
+      card?.querySelector(".news-new")?.remove();
+    }
+    drawNav(current());
   }
   if (!event.target.closest("details.menu")) closeMenus();
   if (!event.target.closest("#top-search-wrap")) closeSearchPops();
@@ -43,6 +69,11 @@ document.body.addEventListener("click", async (event) => {
     event.preventDefault();
     if (target.dataset.go === "setup" && current()) return go("day");
     return go(target.dataset.go);
+  }
+  if (target.id === "retry-class") {
+    classLoadFailed.clear();
+    render(true);
+    return;
   }
   if (target.id === "seen-update") {
     const savedNow = current();
@@ -163,7 +194,7 @@ document.body.addEventListener("click", async (event) => {
     go("table");
     if (schedule) UI.toast(`فتحنا جدول فصل ${schedule.classNumber}`, "success");
   }
-  if (target.id === "alert-on" || target.id === "ask-alert") {
+  if (target.id === "alert-on" || target.id === "ask-alert" || target.id === "academy-alert") {
     await enableAlerts();
     if (localStorage.getItem("jadwali-reminders") === "1") UI.toast(alertNote || "الإشعار اتفعّل. هننبّهك قبل كل محاضرة.", alertNote ? "warn" : "success");
     else if (alertNote) UI.toast(alertNote, "warn", { duration: 7000 });
@@ -184,11 +215,18 @@ document.body.addEventListener("click", async (event) => {
   }
   const saved = current();
   if (!saved) return;
+  // الصور والتصدير محتاجين محاضرات الفصل: لو لسه ما اتحمّلتش بنجيبها الأول
+  const needsLectures = ["share-today", "share-week", "download", "export-csv", "export-ics", "add-calendar"].includes(target.id);
+  if (needsLectures && !classReady(saved.schedule) && !(await ensureClassLoaded(saved.schedule))) {
+    UI.toast("مقدرناش نجيب جدول الفصل. اتأكد من النت وجرّب تاني.", "warn");
+    return;
+  }
   if (target.id === "share-today") { trackEvent("share_today"); UI.toast("بنجهّز صورة النهاردة…", "info", { id: "share", duration: 1800 }); shareToday(saved); }
   if (target.id === "share-week") { trackEvent("share_week"); UI.toast("بنجهّز صورة الأسبوع…", "info", { id: "share", duration: 1800 }); shareWeek(saved); }
   if (target.id === "share-class") { trackEvent("share_class"); shareClass(saved); }
   if (target.id === "copy-class") { trackEvent("share_class"); copyClassLink(saved); }
-  if (target.id === "report") { trackEvent("report"); report(saved); }
+  if (target.id === "report") openReport({ target: ui.view === "exams" ? "exam" : "", day: ui.view === "day" ? ui.pickedDay || "" : "" });
+  if ("report" in target.dataset) openReport(target.dataset.report === "exam" ? { target: "exam" } : { target: "lecture", day: target.dataset.report });
   if (target.id === "download") { UI.toast("بنجهّز صورة الجدول…", "info", { id: "share", duration: 1800 }); downloadTable(saved); }
   if (target.id === "print-table") printTable();
   if (target.id === "export-csv") exportCsv(saved);
@@ -241,17 +279,20 @@ document.body.addEventListener("input", (event) => {
     }
   }
   if (event.target.id === "search") {
-    ui.search = event.target.value;
+    const raw = event.target.value;
+    ui.search = raw;
     const box = document.getElementById("search-out");
     if (box) {
-      box.innerHTML = searchResults(ui.search);
-      box.hidden = !ui.search.trim();
+      fillSearch(box, raw, () => ui.search === raw && document.getElementById("search-out") === box);
+      box.hidden = !raw.trim();
     }
   }
   if (event.target.id === "top-search") {
+    const input = event.target;
+    const raw = input.value;
     const box = document.getElementById("top-hits");
-    box.innerHTML = searchResults(event.target.value);
-    box.hidden = !event.target.value.trim();
+    fillSearch(box, raw, () => input.value === raw);
+    box.hidden = !raw.trim();
   }
   if (event.target.id === "table-filter") {
     ui.filter = event.target.value;
@@ -266,7 +307,9 @@ document.body.addEventListener("submit", (event) => {
   event.preventDefault();
   const box = document.getElementById("search-out");
   if (!box) return;
-  box.innerHTML = searchResults(ui.search) || `<p class="search-empty muted">اكتب رقم الفصل أو اسم المادة.</p>`;
+  const raw = ui.search;
+  if (raw.trim()) fillSearch(box, raw, () => ui.search === raw);
+  else box.innerHTML = `<p class="search-empty muted">اكتب رقم الفصل أو اسم المادة.</p>`;
   box.hidden = false;
 });
 document.body.addEventListener("click", (event) => {
@@ -281,4 +324,86 @@ document.body.addEventListener("click", (event) => {
   closeSearchPops();
   go("table");
   if (schedule) UI.toast(`فتحنا جدول فصل ${schedule.classNumber}`, "success");
+});
+
+// ---------- جدول الأكاديمية ----------
+async function linkAcademy(form) {
+  if (academy.busy) return;
+  const input = form.querySelector("#academy-code");
+  const code = academyCode(input?.value);
+  academy.draft = code;
+  const problem = academyCodeProblem(code);
+  if (problem) {
+    academy.error = problem;
+    render(true);
+    document.getElementById("academy-code")?.focus();
+    return;
+  }
+  academy.busy = true;
+  academy.error = "";
+  render(true);
+  const result = await lookupAcademyExams(code);
+  academy.busy = false;
+  if (!result.ok) {
+    academy.error = academyReason(result.reason);
+    render(true);
+    document.getElementById("academy-code")?.focus();
+    return;
+  }
+  writeAcademy({ code, exams: result.exams, fetchedAt: result.fetchedAt });
+  void syncAcademyPush();
+  academy.draft = "";
+  academy.notice = "";
+  render(true);
+  UI.toast(result.exams.length ? `اتربط جدول الأكاديمية: ${result.exams.length} امتحان.` : "اتربط الكود، بس لسه مفيش امتحانات عليه.", "success");
+}
+async function refreshAcademy() {
+  const saved = readAcademy();
+  if (!saved || academy.refreshing) return;
+  academy.refreshing = true;
+  academy.notice = "";
+  render(true);
+  const result = await lookupAcademyExams(saved.code);
+  academy.refreshing = false;
+  if (result.ok) {
+    writeAcademy({ code: saved.code, exams: result.exams, fetchedAt: result.fetchedAt });
+    void syncAcademyPush();
+    UI.toast("جدول الأكاديمية اتحدّث.", "success", { id: "academy" });
+  } else {
+    // الجدول المحفوظ بيفضل ظاهر
+    academy.notice = `التحديث ما نجحش: ${academyReason(result.reason)} ده آخر جدول محفوظ.`;
+  }
+  render(true);
+}
+document.body.addEventListener("submit", (event) => {
+  if (event.target.id !== "academy-form") return;
+  event.preventDefault();
+  linkAcademy(event.target);
+});
+document.body.addEventListener("input", (event) => {
+  if (event.target.id === "academy-code") academy.draft = event.target.value;
+});
+document.body.addEventListener("click", async (event) => {
+  if (event.target.closest("#academy-refresh")) return refreshAcademy();
+  const viewButton = event.target.closest("[data-acad-view]");
+  if (viewButton) {
+    try { localStorage.setItem("jadwali-academy-view", viewButton.dataset.acadView); } catch { /* التخزين مقفول */ }
+    render(true);
+    return;
+  }
+  if (!event.target.closest("#academy-clear")) return;
+  const sure = await UI.confirm({
+    title: "تمسح كود الطالب؟",
+    text: "جدول الأكاديمية المحفوظ على الجهاز ده هيتمسح، وتقدر تربطه تاني في أي وقت.",
+    confirmLabel: "نعم، امسح",
+    danger: true,
+  });
+  if (!sure) return;
+  clearAcademy();
+  void syncAcademyPush();
+  academy.error = "";
+  academy.notice = "";
+  academy.draft = "";
+  render(true);
+  UI.toast("كود الطالب اتمسح.", "info");
 });

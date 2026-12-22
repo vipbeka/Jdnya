@@ -134,12 +134,6 @@ function shareClass(saved) {
   const text = `جدول فصل ${saved.schedule.classNumber}\n${saved.section.yearLabel} · ${saved.section.title}\nافتحه من هنا:\n${url}`;
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
 }
-function report(saved) {
-  const text = `في غلطة في جدول جدولي\n${saved.section.yearLabel} · ${saved.section.title} · فصل ${saved.schedule.classNumber}\nالغلطة:`;
-  const link = safeHttpUrl(WHATSAPP);
-  if (!link) return;
-  window.open(`${link}${link.includes("?") ? "&" : "?"}text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
-}
 function icsEscape(value) {
   return String(value ?? "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
 }

@@ -36,25 +36,22 @@ async function boot() {
   const classLink = /^#\/?c\//.test(location.hash);
   let early = 0;
   if (!hasKey && !classLink) paint();
-  else if (readSaved() || classLink) early = setTimeout(paint, 2500);
+  // النت بطيء: نعرض آخر جدول محفوظ لحد ما الجديد يوصل
+  else if (readSaved() || classLink) early = setTimeout(() => { useSavedData(); paint(); }, 2500);
   await loadPublicSettings();
   clearTimeout(early);
   paint();
   trackVisit();
   trackClassVisit();
   void upgradePush();
+  // توفير الاستهلاك: مفيش سؤال كل 20 ثانية ولا تحديث لحظي (realtime) بيعيد تنزيل كل المحاضرات مع كل تعديل.
+  // بنسأل عن رقم النسخة مرة كل 24 ساعة، والتعديلات المهمة بتوصل الطالب كإشعار.
   setInterval(() => {
-    if (document.visibilityState === "visible") refreshQuiet(false);
-  }, 20000);
+    if (document.visibilityState === "visible") checkIfDue();
+  }, 60 * 60 * 1000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      ensureRealtime();
-      refreshQuiet(false);
-    } else {
-      disconnectRealtime();
-    }
+    if (document.visibilityState === "visible") checkIfDue();
   });
-  ensureRealtime();
   setInterval(tick, 1000);
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").then(() => flushPendingCalendar()).catch(() => {});

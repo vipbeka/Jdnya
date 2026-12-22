@@ -21,6 +21,7 @@ const BASE_SECTIONS = [
 ];
 const NAV = [
   ["home", "لوحة التحكم"],
+  ["reports", "بلاغات الطلبة"],
   ["sections", "الشعب"],
   ["classes", "الفصول"],
   ["lectures", "المحاضرات"],
@@ -78,10 +79,37 @@ const state = {
   archiveView: null,
   archives: [],
   archiveMissing: false,
+  reports: [],
+  reportGroups: [],
+  reportsSetup: false,
+  reportsAt: 0,
+  reportsUndo: null,
 };
 
 function clip(value, max) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+// تاريخ انتهاء الإعلان: الإدارة بتختار «آخر يوم يظهر فيه»، وبنخزّنه آخر الليلة دي بتوقيت القاهرة (صيفي أو شتوي)
+function cairoParts(ms) {
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: "Africa/Cairo", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return Object.fromEntries(fmt.formatToParts(new Date(ms)).filter((part) => part.type !== "literal").map((part) => [part.type, Number(part.value)]));
+}
+function cairoDayEnd(date) {
+  const match = String(date || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const target = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 23, 59, 59);
+  let ms = target;
+  for (let i = 0; i < 3; i += 1) {
+    const part = cairoParts(ms);
+    ms += target - Date.UTC(part.year, part.month - 1, part.day, part.hour % 24, part.minute, part.second);
+  }
+  return new Date(ms).toISOString();
+}
+function cairoDate(value) {
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value || "");
+  if (!Number.isFinite(ms)) return "";
+  const part = cairoParts(ms);
+  return `${part.year}-${String(part.month).padStart(2, "0")}-${String(part.day).padStart(2, "0")}`;
 }
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => {
@@ -300,6 +328,7 @@ async function fetchAll(table, column) {
   return rows;
 }
 async function loadAll() {
+  const reports = loadReports();
   const settings = await client.from("settings").select("*").eq("id", "public").maybeSingle();
   if (settings.error) throw settings.error;
   state.settings = settings.data || {};
@@ -349,6 +378,7 @@ async function loadAll() {
     const usage = await client.from("usage_stats").select("*").gte("day", since).limit(5000);
     state.usage = usage.error ? [] : usage.data || [];
   }
+  await reports;
   state.missing = false;
 }
 

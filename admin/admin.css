@@ -356,3 +356,41 @@ td.warn select:focus, td.warn input:focus { box-shadow: 0 0 0 3px var(--warn-sof
 body.review-open #toasts { top: var(--s-4); bottom: auto; flex-direction: column; }
 .rv-ai { border-color: var(--primary-line); color: var(--primary-text); }
 .rv-buttons .segmented button { min-height: 32px; padding: 0 var(--s-3); }
+
+/* ونموذج التعديل مفتوح، الإشعارات بتبعد عن زر الحفظ: فوق على الموبايل، والناحية التانية على الشاشة الكبيرة */
+body.sheet-open #toasts { top: var(--s-4); bottom: auto; flex-direction: column; }
+@media (min-width: 1024px) { body.sheet-open #toasts { top: auto; bottom: var(--s-5); inset-inline: var(--s-5) auto; } }
+
+/* ---------- بلاغات الطلبة ---------- */
+.nav-badge { display: grid; place-items: center; flex: none; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--r-full); background: var(--danger-solid); color: #fff; font-size: var(--text-xs); font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (min-width: 901px) {
+  html[data-rail="1"] #nav button { position: relative; }
+  html[data-rail="1"] .nav-badge { position: absolute; top: 6px; inset-inline-end: 10px; min-width: 9px; height: 9px; padding: 0; font-size: 0; }
+}
+.rep-filter { max-width: 26rem; margin-block: var(--s-4) !important; }
+.rep-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap: var(--s-4); margin-top: var(--s-4); }
+.rep-card { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; padding: var(--s-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+.rep-card[hidden] { display: none; }
+.rep-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.rep-top time { margin-inline-start: auto; }
+.main .rep-card h2 { margin: var(--s-1) 0 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+.main .rep-card p { margin: 0; }
+.rep-facts { display: grid; gap: var(--s-3); margin: var(--s-2) 0 0; padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--sunken); }
+.rep-facts div { display: grid; gap: 2px; }
+.rep-facts dt { color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
+.rep-facts dd { margin: 0; text-align: start; overflow-wrap: anywhere; }
+.rep-facts dd b { color: var(--primary-text); }
+.rep-choices { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-block-start: var(--s-1); }
+.rep-choices .ghost { max-width: 100%; white-space: normal; }
+.rep-choices i { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: var(--r-full); background: var(--primary-soft); color: var(--primary-text); font-size: var(--text-xs); font-style: normal; font-weight: 700; }
+.rep-notes { display: grid; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
+.rep-notes li { padding-inline-start: var(--s-3); border-inline-start: 3px solid var(--line-strong); color: var(--fg-2); font-size: var(--text-sm); line-height: 1.7; text-align: start; overflow-wrap: anywhere; }
+.rep-more summary { min-height: 32px; color: var(--primary-text); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.main .rep-card > .row { margin-top: auto; padding-top: var(--s-3); }
+.rep-card > .row > * { flex: 1 1 auto; padding-inline: var(--s-3); }
+.main form.sheet .rep-hint { display: grid; gap: var(--s-2); margin-top: var(--s-4); padding: var(--s-3) var(--s-4); border: 1px solid var(--warn-line); border-radius: var(--r-md); background: var(--warn-soft); color: var(--fg); font-size: var(--text-sm); font-weight: 500; }
+.rep-hint p { margin: 0; }
+.main .rep-changed input, .main .rep-changed select { border-color: var(--primary); background: var(--primary-soft); font-weight: 600; }
+.toast .ghost.sm { flex: none; }
+@media (pointer: coarse) { .rep-choices .ghost, .toast .ghost.sm { min-height: 44px; } }
+@media (max-width: 520px) { .rep-card { padding: var(--s-4); } }

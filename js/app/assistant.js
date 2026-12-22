@@ -413,7 +413,7 @@ function assistantContext(saved) {
       room: item.room || "",
       notes: readable(item.notes || ""),
     })),
-    news: visibleNews(saved).slice(0, 5).map((item) => ({ title: item.title || "", body: item.body || "" })),
+    news: myNews(saved).slice(0, 5).map((item) => ({ title: item.title || "", body: item.body || "" })),
     holidays: (EXTRA_HOLIDAYS || []).slice(0, 12),
     kb: ASSISTANT_KB,
     ready: assistantReady(saved, now),

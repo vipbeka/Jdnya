@@ -37,6 +37,9 @@ const PATHS = {
   coffee: "M5 9h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5zM17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3v2.5M12 3v2.5",
   phone: "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 18h2",
   external: "M7 17L17 7M8 7h9v9",
+  attend: "M9 3.5h6v3H9zM8 5H6.5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H16M9 14l2 2 4-4.5",
+  pushpin: "M9.5 3.5h5l-.8 5.2 3.3 3.3v2H7v-2l3.3-3.3zM12 14v6.5",
+  close: "M6 6l12 12M18 6L6 18",
 };
 function I(name, size = 20, width = 1.8) {
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${PATHS[name] || ""}"/></svg>`;
@@ -67,6 +70,8 @@ const VIEW_TITLE = {
   about: "من نحن",
   sections: "تصفح الشعب",
   assistant: "اسأل جدولي",
+  attendance: "الغياب",
+  news: "الإعلانات",
   start: "اختار فصلك",
   setup: "",
 };
@@ -149,7 +154,7 @@ function render(quiet) {
   const root = document.getElementById("view");
   const scrollY = quiet ? window.scrollY : 0;
   const saved = current();
-  const guest = new Set(["setup", "about", "sections", "start"]);
+  const guest = new Set(["setup", "about", "sections", "start", "news"]);
   if (!saved && !guest.has(ui.view)) ui.view = "setup";
   const view = ui.view;
   root.innerHTML = views[view](saved);
@@ -159,7 +164,23 @@ function render(quiet) {
   drawTabs(saved);
   lastSig = daySig();
   if (quiet) window.scrollTo(0, scrollY);
-  if (view === "assistant") mountChat();
+  if (view === "assistant" && document.getElementById("chat")) mountChat();
+}
+// ---------- جدول الفصل بيتحمّل عند الحاجة ----------
+// الموقع بينزّل محاضرات فصلك بس. لو فتحت فصل تاني، بنجيب محاضراته الأول وبعدين نرسم الصفحة.
+const classLoadFailed = new Set();
+function classGate(saved) {
+  const schedule = saved?.schedule;
+  if (!schedule || classReady(schedule)) return "";
+  if (classLoadFailed.has(schedule.id)) {
+    return `<div class="page narrow">${UI.empty({ art: "calendar", title: "مقدرناش نجيب جدول الفصل", text: `اتأكد إنك متصل بالنت وجرّب تاني. فصل ${esc(schedule.classNumber)} بيتحمّل أول مرة بس، وبعد كده بيفتح من غير نت.`, actions: `<button type="button" class="btn sm" id="retry-class">جرّب تاني</button>` })}</div>`;
+  }
+  void ensureClassLoaded(schedule).then((ok) => {
+    const now = current()?.schedule;
+    if (!ok || (now && now.id === schedule.id && !classReady(now))) classLoadFailed.add(schedule.id);
+    render(true);
+  });
+  return `<div class="page narrow" aria-busy="true"><p class="muted small" role="status">بنجيب جدول فصل ${esc(schedule.classNumber)}…</p><span class="sk card-sk" style="height:96px"></span><span class="sk card-sk" style="height:96px"></span><span class="sk card-sk" style="height:96px"></span></div>`;
 }
 function daySig() {
   const saved = current();
@@ -170,25 +191,74 @@ function daySig() {
 }
 
 // ---------- الإعلانات ----------
+// في يومك: المثبّت والجديد بس (3 بالكتير). الباقي في صفحة «الإعلانات».
 function newsBlock(saved) {
   const items = visibleNews(saved);
   if (!items.length) return "";
-  return `<section class="news" aria-label="إعلانات">${items.map(announcementCard).join("")}</section>`;
+  const seen = seenNews();
+  const total = myNews(saved).length;
+  return `<section class="news" aria-label="إعلانات">${items.map((item) => announcementCard(item, { fresh: !seen.has(newsKey(item)), closable: !item.pinned })).join("")}${total > items.length ? `<button type="button" class="ghost sm news-all" data-go="news">${I("channel", 16)}<span>كل الإعلانات (${total})</span></button>` : ""}</section>`;
 }
-function announcementCard(item) {
+// عدد الأيام بين يومين بتوقيت القاهرة
+function cairoDayGap(from, to) {
+  const day = (date) => {
+    const f = cairoFields(date);
+    return Date.UTC(f.year, f.month - 1, f.day) / 86400000;
+  };
+  return day(to) - day(from);
+}
+function newsMeta(item, now = new Date()) {
+  const parts = [];
+  const posted = Date.parse(item.created_at || "");
+  if (Number.isFinite(posted)) {
+    const days = cairoDayGap(new Date(posted), now);
+    parts.push(days <= 0 ? "اتنشر النهاردة" : days === 1 ? "اتنشر امبارح" : days === 2 ? "اتنشر من يومين" : days <= 10 ? `اتنشر من ${days} أيام` : `اتنشر ${dateLine(new Date(posted))}`);
+  }
+  const end = Date.parse(item.expires_at || "");
+  if (Number.isFinite(end)) {
+    const days = cairoDayGap(now, new Date(end));
+    parts.push(days <= 0 ? "ظاهر لحد النهاردة" : days === 1 ? "ظاهر لحد بكرة" : `ظاهر لحد ${weekdayName(new Date(end))} ${dateLine(new Date(end))}`);
+  }
+  return parts.join(" · ");
+}
+function announcementCard(item, { fresh = false, closable = false } = {}) {
   const image = safeHttpUrl(item.image_url);
   const link = safeHttpUrl(item.link_url);
   const label = String(item.link_label || "").trim();
   const key = esc(newsKey(item));
-  return `<article class="announce">
+  const meta = newsMeta(item);
+  return `<article class="announce${item.pinned ? " pinned" : ""}">
     ${image ? `<img src="${esc(image)}" alt="" loading="lazy" />` : ""}
     <div class="announce-body">
-      <span class="badge warn">${I("channel", 14)}${item.audience === "class" ? "إعلان فصلك" : item.audience === "section" ? "إعلان شعبتك" : "إعلان"}</span>
+      <div class="announce-top">
+        <span class="announce-tags">
+          ${item.pinned ? `<span class="badge primary">${I("pushpin", 14)}مثبّت</span>` : ""}
+          ${fresh ? `<span class="badge danger news-new">جديد</span>` : ""}
+          <span class="badge warn">${I("channel", 14)}${item.audience === "class" ? "إعلان فصلك" : item.audience === "section" ? "إعلان شعبتك" : "إعلان"}</span>
+        </span>
+        ${closable ? `<button type="button" class="icon-btn announce-x" data-dismiss-news="${key}" aria-label="إخفاء إعلان «${esc(item.title)}» من يومك">${I("close", 16, 2)}</button>` : ""}
+      </div>
       <h3>${esc(item.title)}</h3>
       <p>${esc(item.body)}</p>
+      ${meta ? `<small class="announce-meta">${esc(meta)}</small>` : ""}
       ${link && label ? `<a class="btn sm" data-dismiss-news="${key}" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : ""}
     </div>
   </article>`;
+}
+// صفحة كل الإعلانات. فتحها معناه إنك قريتها، فعلامة «جديد» بتظهر المرة دي بس
+function newsView(saved) {
+  const items = myNews(saved);
+  const seen = seenNews();
+  const html = `<div class="page narrow news-page">
+    ${pageHead({
+      kicker: saved ? classLine(saved) : "جدولي",
+      title: "الإعلانات",
+      sub: "إعلانات الإدارة لفصلك وشعبتك ولكل الطلبة. الإعلان اللي ليه ميعاد بيختفي لوحده لما ميعاده يخلص.",
+    })}
+    ${items.length ? `<div class="news">${items.map((item) => announcementCard(item, { fresh: !seen.has(newsKey(item)) })).join("")}</div>` : UI.empty({ art: "inbox", title: "مفيش إعلانات دلوقتي", text: "أول ما الإدارة تنشر إعلان يخصك هتلاقيه هنا، ولو مفعّل إشعار جدولي هيوصلك على الموبايل كمان." })}
+  </div>`;
+  rememberAllNews(items);
+  return html;
 }
 
 // ---------- بطاقات المحاضرات ----------
@@ -343,6 +413,10 @@ function shareCard() {
     <button type="button" id="copy-class">${I("file", 18)}<span>انسخ لينك الفصل</span></button>
   </div></article>`;
 }
+// سطر هادي تحت الجدول. day فاضي = الأسبوع كله، و"exam" = الامتحانات
+function reportLink(day, text = "في غلطة في الجدول؟ بلّغنا") {
+  return `<button type="button" class="report-link no-print" data-report="${esc(day)}">${I("flag", 16)}<span>${text}</span></button>`;
+}
 function dayView(saved) {
   const now = new Date();
   const dayName = jsDay(now);
@@ -359,7 +433,7 @@ function dayView(saved) {
   const doneCount = showingToday ? open.filter((slot) => slotStatus(slot, now) === "done").length : 0;
   const title = evening ? `${upcoming.label} · ${esc(viewing)}` : showingToday ? "محاضرات النهاردة" : `محاضرات ${esc(viewing)}`;
   const emptyText = evening && upcoming.holiday ? `${upcoming.label} إجازة: ${esc(upcoming.holiday.name)}.` : showingToday && holiday ? `إجازة: ${esc(holiday.name)}.` : `مفيش محاضرات يوم ${esc(viewing)}.`;
-  const quick = [["table", "الجدول الكامل", "table"], ["tomorrow", "بكرة", "sun"], ["free", "فاضي امتى", "coffee"], ["exams", "الامتحانات", "exam"]];
+  const quick = [["table", "الجدول الكامل", "table"], ["tomorrow", "بكرة", "sun"], ["free", "فاضي امتى", "coffee"], ["attendance", "الغياب", "attend"], ["exams", "الامتحانات", "exam"], ["alerts", "الإشعارات", "bell"]];
   return `<div class="page day-page">
     ${pageHead({
       kicker: greeting(now),
@@ -376,10 +450,12 @@ function dayView(saved) {
           ${weekStrip(saved, now, evening ? viewing : ui.pickedDay || (dayName && !holiday ? dayName : viewing))}
           <div class="between sec-head"><h2>${title}</h2>${showingToday && open.length ? `<span class="badge">خلصت ${doneCount} من ${open.length}</span>` : ""}</div>
           ${slots.length ? timelineHtml(saved, slots, now, showingToday, nextStart) : UI.empty({ art: "rest", title: "يوم راحة", text: emptyText, actions: `<button type="button" class="ghost sm" data-go="table">${I("table", 16)}شوف الجدول الكامل</button>` })}
+          ${reportLink(viewing)}
         </section>
       </div>
       <aside class="dash-side" aria-label="اختصارات وتنبيهات">
         <nav class="card quick" aria-label="اختصارات">${quick.map(([id, label, icon]) => `<button type="button" data-go="${id}"><span class="quick-ico">${I(icon, 20)}</span><span>${label}</span></button>`).join("")}</nav>
+        ${typeof attTodayCard === "function" ? attTodayCard(saved, now) : ""}
         ${newsBlock(saved)}
         ${alertAsk()}
         ${installCard()}
@@ -400,6 +476,7 @@ function dayList(saved, date, title) {
   return `<div class="page narrow">
     ${pageHead({ kicker: `${esc(weekdayName(date))} · ${esc(dateLine(date))}`, title: esc(title), sub: open.length ? `عندك ${countLabel(open.length)} · فصل ${esc(saved.schedule.classNumber)}` : `فصل ${esc(saved.schedule.classNumber)}` })}
     ${slots.length ? timelineHtml(saved, slots, now, showingToday, nextStart) : UI.empty({ art: "rest", title: holiday ? "إجازة رسمية" : "مفيش محاضرات", text: holiday ? esc(holiday.name) : day ? "اليوم ده فاضي في جدولك." : "الجمعة إجازة، مفيش محاضرات.", actions: `<button type="button" class="ghost sm" data-go="table">${I("table", 16)}الجدول الكامل</button>` })}
+    ${day ? reportLink(day) : ""}
   </div>`;
 }
 
@@ -492,6 +569,7 @@ function tableView(saved) {
     <div class="chips no-print" role="group" aria-label="فلتر اليوم"><button type="button" class="chip${ui.dayFilter ? "" : " on"}" data-fday="">كل الأيام</button>${DAYS.map((day) => `<button type="button" class="chip${ui.dayFilter === day ? " on" : ""}" data-fday="${day}">${day}</button>`).join("")}</div>
     <div id="table-out" class="mode-${esc(ui.mode)}">${tableBody(saved)}</div>
     ${subjects.length ? `<div class="legend" aria-label="ألوان المواد">${subjects.map((subject) => `<button type="button" class="legend-item" data-legend="${esc(subject)}"><i style="--c:${colorOf(subject)}"></i>${esc(readable(subject))}</button>`).join("")}</div>` : ""}
+    ${reportLink(ui.dayFilter)}
     <p class="print-foot">جدولي · ${classLine(saved)} · العام الدراسي <span dir="ltr">${esc(YEAR)}</span></p>
   </div>`;
 }
@@ -536,20 +614,185 @@ function examCard(item) {
     </div>
   </article>`;
 }
+// ---------- جدول الأكاديمية (بكود الطالب) ----------
+// الجدول بيتجاب من دالة exam-lookup ويتحفظ على الجهاز بس، ومنفصل تمامًا عن جدول الامتحانات الرسمي.
+const ACADEMY_KEY = "jadwali-academy-exam";
+const academy = { busy: false, refreshing: false, error: "", notice: "", draft: "", memory: null };
+function readAcademy() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ACADEMY_KEY) || "null");
+    if (saved && typeof saved.code === "string" && Array.isArray(saved.exams)) return saved;
+  } catch {
+    /* التخزين مقفول أو القيمة بايظة */
+  }
+  // لو التخزين مقفول (تصفح خاص) بنفضل عارضين الجدول طول الجلسة
+  return academy.memory;
+}
+function writeAcademy(data) {
+  academy.memory = data;
+  try { localStorage.setItem(ACADEMY_KEY, JSON.stringify(data)); } catch { /* التخزين مقفول */ }
+}
+function clearAcademy() {
+  academy.memory = null;
+  try { localStorage.removeItem(ACADEMY_KEY); } catch { /* التخزين مقفول */ }
+}
+function academyCode(raw) {
+  return String(raw || "").replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))).replace(/\s+/g, "");
+}
+// بيرجّع رسالة الخطأ لو الكود مش صالح، أو "" لو تمام
+function academyCodeProblem(code) {
+  if (!code) return "اكتب كود الطالب الأول.";
+  if (/\D/.test(code)) return "كود الطالب أرقام بس. شيل أي حروف أو رموز.";
+  if (code.length < 6 || code.length > 12) return "كود الطالب لازم يكون من 6 لـ 12 رقم.";
+  return "";
+}
+const ACADEMY_REASONS = {
+  bad_code: "الكود ده مش بالشكل الصح. اكتبه أرقام بس، من 6 لـ 12 رقم.",
+  not_found: "الكود ده مش موجود في جدول الأكاديمية. راجعه وجرّب تاني.",
+  timeout: "موقع الأكاديمية ما ردّش في الوقت. جرّب تاني بعد شوية.",
+  network: "مفيش اتصال بالإنترنت دلوقتي. اتأكد من النت وجرّب تاني.",
+  upstream: "موقع الأكاديمية مش متاح دلوقتي. جرّب تاني بعد شوية.",
+  unavailable: "خدمة جدول الأكاديمية مش متاحة دلوقتي. جرّب تاني بعدين.",
+  failed: "حصلت مشكلة واحنا بنجيب الجدول. جرّب تاني.",
+};
+function academyReason(reason) {
+  return ACADEMY_REASONS[reason] || ACADEMY_REASONS.failed;
+}
+// نفس طريقة نداء دوال Supabase في باقي التطبيق: المفتاح العام كـ apikey و Bearer
+async function lookupAcademyExams(code) {
+  const config = window.JADWALI_SUPABASE;
+  if (!config?.url || !config?.key) return { ok: false, reason: "unavailable" };
+  if (!navigator.onLine) return { ok: false, reason: "network" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 40000);
+  let response;
+  try {
+    response = await fetch(`${config.url}/functions/v1/${window.JADWALI_EXAM_FN || "exam-lookup"}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: config.key, Authorization: `Bearer ${config.key}` },
+      body: JSON.stringify({ code }),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (error) {
+    return { ok: false, reason: error?.name === "AbortError" ? "timeout" : "network" };
+  } finally {
+    clearTimeout(timer);
+  }
+  const out = await response.json().catch(() => ({}));
+  if (out.ok && Array.isArray(out.exams)) return { ok: true, exams: out.exams, fetchedAt: out.fetchedAt || new Date().toISOString() };
+  if (out.reason) return { ok: false, reason: out.reason };
+  return { ok: false, reason: response.status === 404 || response.status === 401 ? "unavailable" : response.status === 504 ? "timeout" : "failed" };
+}
+function academyTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }).format(date);
+}
+// «20/12/2026» ← «2026-12-20» عشان العدّ التنازلي يشتغل، ولو الصيغة مش مفهومة بنرجّع ""
+function academyIso(date) {
+  const text = String(date || "").replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+  let match = text.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  if (match) return `${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+  match = text.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+  return match ? `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}` : "";
+}
+function academyView() {
+  try { return localStorage.getItem("jadwali-academy-view") === "table" ? "table" : "grid"; } catch { return "grid"; }
+}
+const ACADEMY_TIME = /\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}/;
+function academyTimeOf(period) {
+  return (String(period || "").match(ACADEMY_TIME) || [""])[0];
+}
+function academyPeriodName(period) {
+  return String(period || "").replace(ACADEMY_TIME, "").replace(/\bperiod\b/i, "").replace(/\s+/g, " ").trim();
+}
+// الشكل الملوّن: كارت لكل امتحان بلون مادته، اتنين جنب بعض على الموبايل
+function academyGrid(exams) {
+  const today = cairoKey(new Date());
+  const next = exams.map((exam) => academyIso(exam.date)).filter((iso) => iso && iso >= today).sort()[0] || "";
+  return `<div class="acad-grid">${exams.map((exam) => {
+    const iso = academyIso(exam.date);
+    const past = iso && iso < today;
+    const left = iso ? examCountdown(iso) : "";
+    const time = academyTimeOf(exam.period);
+    const name = academyPeriodName(exam.period);
+    return `<article class="acad-tile${past ? " past" : ""}${iso && iso === next ? " next" : ""}" style="--c:${colorOf(exam.subject || "")}">
+      <header class="acad-when"><div><b>${esc(exam.day || "—")}</b><span dir="auto">${esc(exam.date || "")}</span></div>${left ? `<span class="acad-left">${esc(left)}</span>` : ""}</header>
+      <h3>${esc(readable(exam.subject || ""))}</h3>
+      ${exam.subjectCode ? `<p class="acad-code">${esc(exam.subjectCode)}</p>` : ""}
+      ${time || name ? `<p class="acad-time">${time ? `<b dir="ltr">${esc(time)}</b>` : ""}${name ? `<span>${esc(name)}</span>` : ""}</p>` : ""}
+      <div class="acad-spots">
+        <div><small>القاعة</small><b dir="auto">${esc(exam.hall || "—")}</b></div>
+        <div><small>الكرسي</small><b>${esc(exam.seat || "—")}</b></div>
+      </div>
+      ${exam.committee ? `<p class="acad-comm">لجنة ${esc(exam.committee)}</p>` : ""}
+    </article>`;
+  }).join("")}</div>`;
+}
+function academyBlock() {
+  const saved = readAcademy();
+  const title = `<div class="between"><h2 id="academy-title">جدول الأكاديمية</h2><span class="badge">بكود الطالب</span></div>`;
+  if (!saved) {
+    return `<section class="card stack" aria-labelledby="academy-title">
+      ${title}
+      <p class="muted small">اكتب كود الطالب وهنجيبلك قاعة وكرسي كل امتحان من موقع جداول الأكاديمية. الكود بيتحفظ على جهازك بس.</p>
+      <form id="academy-form" class="row" novalidate>
+        <label class="field" style="flex:1;min-width:12rem"><span class="kicker">كود الطالب</span>
+          <input class="input" id="academy-code" name="code" type="text" inputmode="numeric" autocomplete="off" dir="ltr" maxlength="20" placeholder="مثال: 20230123" value="${esc(academy.draft)}" ${academy.busy ? "disabled" : ""} aria-describedby="academy-error" ${academy.error ? 'aria-invalid="true"' : ""} />
+        </label>
+        <button type="submit" class="btn" id="academy-link" style="align-self:flex-end" ${academy.busy ? "disabled" : ""}>${academy.busy ? "جارٍ الربط…" : "ربط الجدول"}</button>
+      </form>
+      <p class="hint warn" id="academy-error" role="alert"${academy.error ? "" : " hidden"}>${esc(academy.error)}</p>
+    </section>`;
+  }
+  const view = academyView();
+  // 4 أعمدة بتكفي عرض الموبايل من غير سحب: كل خانة فيها معلومتها الأساسية وتحتها التفصيلة
+  const cell = 'style="padding:10px 8px;vertical-align:top"';
+  const rows = saved.exams.map((exam) => `<tr>
+    <td ${cell}><b class="nowrap">${esc(exam.day || "—")}</b><br><span class="muted small nowrap" dir="auto">${esc(exam.date || "")}</span></td>
+    <td ${cell}><b>${esc(readable(exam.subject || ""))}</b>${exam.subjectCode ? `<br><span class="muted small">${esc(exam.subjectCode)}</span>` : ""}${academyTimeOf(exam.period) ? `<br><span class="badge primary" style="margin-top:6px" dir="ltr">${esc(academyTimeOf(exam.period))}</span>` : ""}${academyPeriodName(exam.period) ? `<br><span class="muted small">${esc(academyPeriodName(exam.period))}</span>` : ""}</td>
+    <td ${cell}><b class="nowrap" dir="auto">${esc(exam.hall || "—")}</b>${exam.committee ? `<br><span class="muted small nowrap">لجنة ${esc(exam.committee)}</span>` : ""}</td>
+    <td ${cell}><b>${esc(exam.seat || "—")}</b></td>
+  </tr>`).join("");
+  return `<section class="card stack" aria-labelledby="academy-title">
+    ${title}
+    <div class="between" style="flex-wrap:wrap">
+      <span class="muted small">آخر تحديث: ${esc(academyTime(saved.fetchedAt) || "—")}</span>
+      <div class="row">
+        <button type="button" class="ghost sm" id="academy-refresh" ${academy.refreshing ? "disabled" : ""}>${academy.refreshing ? "جارٍ التحديث…" : "تحديث"}</button>
+        <button type="button" class="ghost sm danger" id="academy-clear" ${academy.refreshing ? "disabled" : ""}>مسح الكود</button>
+      </div>
+    </div>
+    <p class="hint warn" role="status"${academy.notice ? "" : " hidden"}>${esc(academy.notice)}</p>
+    ${saved.exams.length ? (pushActive()
+      ? `<p class="hint">${I("bell", 16)} هيوصلك إشعار ليلة كل امتحان الساعة 8 بالليل، وقبل الامتحان بساعة.</p>`
+      : `<div class="hint between" style="flex-wrap:wrap;gap:8px"><span>فعّل الإشعار ونفكّرك ليلة كل امتحان وقبله بساعة.</span><button type="button" class="btn sm" id="academy-alert">تفعيل الإشعار</button></div>`) : ""}
+    ${saved.exams.length ? `<div class="segmented" role="group" aria-label="شكل العرض" style="align-self:flex-start"><button type="button" class="${view === "grid" ? "on" : ""}" data-acad-view="grid" aria-pressed="${view === "grid"}">${I("grid", 16)}<span>شبكة</span></button><button type="button" class="${view === "table" ? "on" : ""}" data-acad-view="table" aria-pressed="${view === "table"}">${I("rows", 16)}<span>جدول</span></button></div>` : ""}
+    ${saved.exams.length && view === "grid" ? academyGrid(saved.exams) : saved.exams.length
+      ? `<div class="table-wrap" style="overflow-x:auto"><table class="rows-table" style="min-width:0"><thead><tr><th style="padding:10px 8px">الميعاد</th><th style="padding:10px 8px">المادة والوقت</th><th style="padding:10px 8px">القاعة</th><th style="padding:10px 8px">الكرسي</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p class="muted">الكود ده لسه مفيهوش امتحانات في جدول الأكاديمية.</p>`}
+  </section>`;
+}
+
 function examsView(saved) {
   const rows = myExams(saved).slice().sort((a, b) => String(a.exam_date || "9").localeCompare(String(b.exam_date || "9")));
   const today = cairoKey(new Date());
   const upcoming = rows.filter((item) => !item.exam_date || item.exam_date >= today).length;
   return `<div class="page narrow">
     ${pageHead({ kicker: saved ? classLine(saved) : "جدولي", title: "الامتحانات", sub: rows.length ? `${upcoming} ${upcoming >= 3 && upcoming <= 10 ? "امتحانات جاية" : "امتحان جاي"} · التنبيه بيشتغل قبل كل امتحان.` : "الميدتيرم والنهائي هيظهروا هنا أول ما الأكاديمية تنزّل الجدول الرسمي." })}
+    ${academyBlock()}
     ${rows.length ? `<div class="stack">${rows.map(examCard).join("")}</div>` : UI.empty({ art: "exam", title: "لسه مفيش جدول امتحانات رسمي", text: "مش هنحط معاد متخمّن. فعّل الإشعار وهنبعتلك أول ما الجدول ينزل.", actions: saved ? `<button type="button" class="btn sm" data-go="alerts">${I("bell", 16)}فعّل الإشعار</button>` : "" })}
+    ${saved && rows.length ? reportLink("exam", "في غلطة في الامتحانات؟ بلّغنا") : ""}
   </div>`;
 }
 function examBoard(saved) {
   const rows = myExams(saved).slice().sort((a, b) => String(a.exam_date || "9").localeCompare(String(b.exam_date || "9")));
   return `<div class="page narrow">
     ${pageHead({ kicker: "وضع الامتحانات", title: "امتحاناتك", sub: "المحاضرات متقفلة دلوقتي، وهترجع أول ما الإدارة تقفل الوضع." })}
+    ${academyBlock()}
     ${rows.length ? `<div class="stack">${rows.map(examCard).join("")}</div>` : UI.empty({ art: "exam", title: "لسه مفيش جدول امتحانات", text: "أول ما الجدول ينزل هتلاقيه هنا." })}
+    ${rows.length ? reportLink("exam", "في غلطة في الامتحانات؟ بلّغنا") : ""}
     ${newsBlock(saved)}
   </div>`;
 }
@@ -677,7 +920,9 @@ function searchResults(raw) {
 
 // ---------- الصفحة الرئيسية ----------
 function demoSchedule() {
-  return CLASSES.find((item) => DAYS.some((day) => openDay(item, day).length >= 3)) || CLASSES[0] || null;
+  // المعاينة بتاخد أي فصل متحمّل، ولو مفيش (زائر جديد) بتاخد من الجدول المدمج اللي نازل مع الموقع
+  const rich = (list) => (Array.isArray(list) ? list : []).find((item) => DAYS.some((day) => openDay(item, day).length >= 3));
+  return rich(CLASSES) || rich(window.JADWALI_CLASSES) || null;
 }
 function demoBody(schedule) {
   const days = DAYS.filter((day) => openDay(schedule, day).length);
@@ -691,7 +936,7 @@ function demoBody(schedule) {
 function hero() {
   const saved = current();
   const demo = demoSchedule();
-  const lectures = CLASSES.reduce((sum, item) => sum + item.slots.length, 0);
+  const lectures = LECTURE_TOTAL || CLASSES.reduce((sum, item) => sum + item.slots.length, 0);
   const action = EXAM_MODE
     ? `<button type="button" class="btn lg" data-go="${saved ? "exams" : "start"}">${saved ? "امتحاناتي" : "اختار فصلك"}</button>`
     : saved
@@ -761,19 +1006,19 @@ const views = {
     return startView();
   },
   day(saved) {
-    return EXAM_MODE ? examBoard(saved) : dayView(saved);
+    return EXAM_MODE ? examBoard(saved) : classGate(saved) || dayView(saved);
   },
   today(saved) {
-    return EXAM_MODE ? examBoard(saved) : dayList(saved, new Date(), "محاضراتي النهاردة");
+    return EXAM_MODE ? examBoard(saved) : classGate(saved) || dayList(saved, new Date(), "محاضراتي النهاردة");
   },
   tomorrow(saved) {
-    return EXAM_MODE ? examBoard(saved) : dayList(saved, shiftCairo(new Date(), 1, 12 * 60), "بكرة");
+    return EXAM_MODE ? examBoard(saved) : classGate(saved) || dayList(saved, shiftCairo(new Date(), 1, 12 * 60), "بكرة");
   },
   free(saved) {
-    return EXAM_MODE ? examBoard(saved) : freeView(saved);
+    return EXAM_MODE ? examBoard(saved) : classGate(saved) || freeView(saved);
   },
   table(saved) {
-    return EXAM_MODE ? examBoard(saved) : tableView(saved);
+    return EXAM_MODE ? examBoard(saved) : classGate(saved) || tableView(saved);
   },
   exams() {
     return examsView(current());
@@ -785,7 +1030,13 @@ const views = {
     return aboutView();
   },
   assistant(saved) {
-    return assistantView(saved);
+    return classGate(saved) || assistantView(saved);
+  },
+  attendance(saved) {
+    return EXAM_MODE ? examBoard(saved) : classGate(saved) || attendanceView(saved);
+  },
+  news(saved) {
+    return newsView(saved);
   },
   sections() {
     return sectionsView();
@@ -803,7 +1054,7 @@ function drawTabs(saved) {
   const tabs = EXAM_MODE
     ? [["exams", "امتحاناتك", "exam"], ["alerts", "الإشعارات", "bell"]]
     : [["day", "يومك", "home"], ["table", "الجدول", "table"], ["exams", "الامتحانات", "exam"], ["alerts", "الإشعارات", "bell"]];
-  const dayGroup = ["day", "today", "tomorrow", "free"];
+  const dayGroup = ["day", "today", "tomorrow", "free", "attendance"];
   bar.innerHTML = tabs.map(([id, label, icon]) => {
     const on = ui.view === id || (id === "day" && dayGroup.includes(ui.view));
     return `<button type="button" class="${on ? "on" : ""}" data-go="${id}"${on ? ' aria-current="page"' : ""}>${I(icon, 22)}<span>${label}</span></button>`;
@@ -814,6 +1065,8 @@ function drawNav(saved) {
   const goBtn = (id, label, icon) => row(icon, label, `data-go="${id}"${ui.view === id ? ' aria-current="page"' : ""}`, ui.view === id ? "on" : "");
   const act = (id, label, icon, cls = "") => row(icon, label, `id="${id}"`, cls);
   const group = (title, items) => `<section class="nav-group"><p class="nav-label">${title}</p>${items}</section>`;
+  const unseen = unseenNews(saved).length;
+  const newsBtn = row("channel", "الإعلانات", `data-go="news"${ui.view === "news" ? ' aria-current="page"' : ""}`, ui.view === "news" ? "on" : "", unseen ? `<span class="nav-count">${unseen}<span class="sr-only"> جديد</span></span>` : "");
   const chip = document.getElementById("drawer-class");
   if (saved) {
     chip.hidden = false;
@@ -831,13 +1084,13 @@ function drawNav(saved) {
     ? group("شارك جدولك", act("share-today", "صورة جدول النهاردة", "image") + act("share-week", "صورة الأسبوع", "image") + act("share-class", "ابعت لينك الفصل", "link"))
     : "";
   const foot = `<div class="drawer-foot"><button type="button" class="nav-item" data-theme-toggle title="تبديل الوضع"><span class="ni theme-toggle">${I("sun", 20).replace("<svg", '<svg class="i-sun"')}${UI.svg('<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/>', 20, 1.8).replace("<svg", '<svg class="i-moon"')}</span><span class="nl">الوضع الداكن / الفاتح</span></button><p class="foot-note">جدولي · <span dir="ltr">${esc(YEAR)}</span><br>آخر مراجعة ${esc(LAST_REVIEW)}</p></div>`;
-  const guestGroup = group("جدولي", goBtn("setup", "الرئيسية", "home") + goBtn("sections", "تصفح الشعب", "grid"));
+  const guestGroup = group("جدولي", goBtn("setup", "الرئيسية", "home") + goBtn("sections", "تصفح الشعب", "grid") + (myNews(null).length ? newsBtn : ""));
   document.getElementById("drawer-nav").innerHTML = (!saved
     ? guestGroup + classGroup + aboutGroup
     : EXAM_MODE
-    ? group("الامتحانات", goBtn("exams", "امتحاناتك", "exam") + goBtn("assistant", "اسأل جدولي", "spark") + goBtn("alerts", "إشعار جدولي", "bell")) + aboutGroup + classGroup
-    : group("اليوم", goBtn("day", "يومك", "home") + goBtn("assistant", "اسأل جدولي", "spark") + goBtn("today", "محاضراتي النهاردة", "today") + goBtn("tomorrow", "بكرة", "sun") + goBtn("free", "فاضي امتى", "coffee"))
-      + group("الجدول", goBtn("table", "الجدول الكامل", "table") + goBtn("exams", "الامتحانات", "exam") + goBtn("alerts", "إشعار جدولي", "bell") + goBtn("sections", "تصفح الشعب", "grid"))
+    ? group("الامتحانات", goBtn("exams", "امتحاناتك", "exam") + newsBtn + goBtn("assistant", "اسأل جدولي", "spark") + goBtn("alerts", "إشعار جدولي", "bell")) + aboutGroup + classGroup
+    : group("اليوم", goBtn("day", "يومك", "home") + goBtn("assistant", "اسأل جدولي", "spark") + goBtn("today", "محاضراتي النهاردة", "today") + goBtn("tomorrow", "بكرة", "sun") + goBtn("free", "فاضي امتى", "coffee") + goBtn("attendance", "الغياب", "attend"))
+      + group("الجدول", goBtn("table", "الجدول الكامل", "table") + goBtn("exams", "الامتحانات", "exam") + newsBtn + goBtn("alerts", "إشعار جدولي", "bell") + goBtn("sections", "تصفح الشعب", "grid"))
       + shareGroup + aboutGroup + classGroup) + foot;
 }
 
@@ -858,7 +1111,7 @@ function readRoute() {
   if (match && applyClassLink(match[1], match[2])) return;
   const name = raw.split(/[/?]/)[0];
   ui.view = VIEW_IDS.has(name) ? name : "setup";
-  if (readSaved() && (!name || name === "setup")) {
+  if (readSaved() && (!name || name === "setup" || !VIEW_IDS.has(name))) {
     ui.view = "day";
     if ((location.hash || "#/") !== "#/day") {
       routing = true;

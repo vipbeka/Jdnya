@@ -35,6 +35,9 @@ let DEFAULT_LEAD = 10;
 let DATA_STALE = false;
 let LAST_SYNC = Number(localStorage.getItem("jadwali-last-sync") || 0);
 let SITE_REV = "";
+let IGNORE_BUNDLE = false;
+// عدد المحاضرات كلها (للصفحة الرئيسية)، لأننا مبقيناش بننزّل محاضرات كل الفصول
+let LECTURE_TOTAL = 0;
 let ANNOUNCEMENTS = [];
 let EXAMS = [];
 let GROUPS = [];
@@ -46,7 +49,7 @@ const ABOUT = {
 };
 let WHATSAPP = "https://wa.me/201224722928";
 let PORTFOLIO = "https://mohamed-11.web.app";
-const VIEW_IDS = new Set(["setup", "start", "day", "today", "tomorrow", "free", "table", "exams", "alerts", "about", "sections", "assistant"]);
+const VIEW_IDS = new Set(["setup", "start", "day", "today", "tomorrow", "free", "table", "exams", "alerts", "about", "sections", "assistant", "attendance", "news"]);
 
 const ui = {
   view: "setup",
@@ -109,22 +112,49 @@ function seenNews() {
     return new Set();
   }
 }
+// بنحتفظ بمفاتيح الإعلانات الموجودة دلوقتي كلها، وآخر شوية من القديم، عشان الإعلان المقروء ما يرجعش «جديد»
+function writeSeenNews(seen) {
+  const live = new Set(ANNOUNCEMENTS.map(newsKey));
+  const keep = [...seen].filter((key) => live.has(key));
+  const rest = [...seen].filter((key) => !live.has(key)).slice(-40);
+  try { localStorage.setItem("jadwali-seen-news", JSON.stringify([...rest, ...keep])); } catch { /* التخزين مقفول */ }
+}
 function rememberNews(key) {
   if (!key) return;
   const seen = seenNews();
   seen.add(key);
-  localStorage.setItem("jadwali-seen-news", JSON.stringify([...seen].slice(-40)));
+  writeSeenNews(seen);
 }
-function visibleNews(saved) {
+function rememberAllNews(items) {
+  if (!items.length) return;
   const seen = seenNews();
+  items.forEach((item) => seen.add(newsKey(item)));
+  writeSeenNews(seen);
+}
+// الإعلان اللي ميعاده خلص بيختفي حتى لو جاي من الكاش
+function newsLive(item, now = Date.now()) {
+  const end = item.expires_at ? Date.parse(item.expires_at) : NaN;
+  return !Number.isFinite(end) || end > now;
+}
+// كل الإعلانات اللي تخص الطالب ولسه ميعادها ما خلصش: المثبّت الأول وبعدين الأحدث
+function myNews(saved) {
   return ANNOUNCEMENTS.filter((item) => {
-    if (seen.has(newsKey(item))) return false;
+    if (!newsLive(item)) return false;
     const audience = item.audience || "all";
     if (audience === "all") return true;
     if (!saved || item.section_id !== saved.schedule.sectionId) return false;
     if (audience === "class" && String(item.class_number || "") !== String(saved.schedule.classNumber)) return false;
     return audience === "section" || audience === "class";
-  }).slice(0, 3);
+  }).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || String(b.created_at || "").localeCompare(String(a.created_at || "")));
+}
+function unseenNews(saved) {
+  const seen = seenNews();
+  return myNews(saved).filter((item) => !seen.has(newsKey(item)));
+}
+// اللي بيظهر في يومك: المثبّت دايمًا، والجديد لحد ما تقفله أو تفتح صفحة الإعلانات
+function visibleNews(saved) {
+  const seen = seenNews();
+  return myNews(saved).filter((item) => item.pinned || !seen.has(newsKey(item))).slice(0, 3);
 }
 function sectionById(id) {
   return SECTIONS.find((item) => item.id === id);

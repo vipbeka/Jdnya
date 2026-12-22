@@ -56,6 +56,39 @@ async function pushRegister(subscription) {
     p_lead: lead,
   });
 }
+// امتحانات الأكاديمية: بنبعت نسخة مختصرة للخادم عشان يفكّرك ليلة الامتحان الساعة 8 وقبله بساعة
+function academyPushList() {
+  const saved = typeof readAcademy === "function" ? readAcademy() : null;
+  return (saved?.exams || []).map((exam) => {
+    const d = academyIso(exam.date);
+    const time = academyTimeOf(exam.period).match(/(\d{1,2}):(\d{2})/);
+    let m = null;
+    if (time) {
+      const hour = Number(time[1]);
+      m = (hour <= 7 ? hour + 12 : hour) * 60 + Number(time[2]);
+    }
+    return { d, m, n: String(exam.subject || "").slice(0, 80), h: String(exam.hall || "").slice(0, 20), k: String(exam.seat || "").slice(0, 10), c: String(exam.committee || "").slice(0, 6) };
+  }).filter((item) => item.d).slice(0, 40);
+}
+async function pushAcademy(subscription) {
+  const list = academyPushList();
+  const sig = JSON.stringify(list);
+  // منبعتش غير لو الجدول اتغيّر (توفير)
+  try { if (localStorage.getItem("jadwali-acad-push") === sig) return true; } catch { /* مش مهم */ }
+  const ok = await supabaseRpc("set_push_academy", { p_endpoint: subscription.endpoint, p_exams: list });
+  if (ok) try { localStorage.setItem("jadwali-acad-push", sig); } catch { /* مش مهم */ }
+  return ok;
+}
+async function syncAcademyPush() {
+  if (!pushActive() || !pushSupported()) return;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) await pushAcademy(subscription);
+  } catch {
+    /* هنحاول تاني في الفتحة الجاية */
+  }
+}
 async function pushSubscription(registration) {
   const existing = await registration.pushManager.getSubscription();
   if (existing) return existing;
@@ -77,6 +110,8 @@ async function subscribePush() {
     }
     if (!(await pushRegister(subscription))) return false;
     localStorage.setItem("jadwali-push", "1");
+    try { localStorage.removeItem("jadwali-acad-push"); } catch { /* مش مهم */ }
+    await pushAcademy(subscription);
     return true;
   } catch {
     return false;
@@ -91,7 +126,9 @@ async function syncPush() {
   if (!pushActive() || !pushSupported()) return;
   try {
     const registration = await navigator.serviceWorker.ready;
-    await pushRegister(await pushSubscription(registration));
+    const subscription = await pushSubscription(registration);
+    await pushRegister(subscription);
+    await pushAcademy(subscription);
   } catch {
     /* هنحاول تاني في الفتحة الجاية */
   }
@@ -161,6 +198,8 @@ async function notify(id, body) {
 }
 function checkAlerts() {
   if (localStorage.getItem("jadwali-reminders") !== "1" || pushActive()) return;
+  // وضع الامتحانات: تنبيهات الامتحانات بس
+  if (EXAM_MODE) return checkExamAlerts();
   const saved = current();
   if (!saved || holidayOn(new Date())) return;
   const now = new Date();
@@ -181,6 +220,14 @@ function checkAlerts() {
       void notify(`${cairoKey(now)}-${slot.start}`, `بعد ${lead} دقايق\n${slot.subject}\n${clock(slot.start)} · ${slot.room || ""}`);
     }
   }
+  checkExamAlerts();
+}
+function checkExamAlerts() {
+  const saved = current();
+  if (!saved) return;
+  const now = new Date();
+  const lead = Number(localStorage.getItem("jadwali-lead") || DEFAULT_LEAD);
+  const minute = cairoMinutes(now);
   myExams(saved).forEach((exam) => {
     if (exam.exam_date !== cairoKey(now) || !exam.start_time) return;
     const start = slotMinutes(exam.start_time);

@@ -1,6 +1,6 @@
-const CACHE = "jadwali-html-61";
+const CACHE = "jadwali-html-63";
 const DATA_CACHE = "jadwali-data-2";
-const FILES = ["./", "./index.html", "./css/tokens.css", "./css/styles.css", "./js/theme.js", "./js/ui.js", "./js/supabase-config.js", "./js/data.js", "./js/app/core.js", "./js/app/views.js", "./js/app/assistant.js", "./js/app/share.js", "./js/app/push.js", "./js/app/sync.js", "./js/app/events.js", "./js/app/boot.js", "./js/firebase.js", "./jadwali-logo.jpg", "./favicon.svg", "./manifest.webmanifest", "./apple-touch-icon.png", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png"];
+const FILES = ["./", "./index.html", "./css/tokens.css", "./css/styles.css", "./js/theme.js", "./js/ui.js", "./js/supabase-config.js", "./js/data.js", "./js/app/core.js", "./js/app/views.js", "./js/app/attendance.js", "./js/app/assistant.js", "./js/app/share.js", "./js/app/report.js", "./js/app/push.js", "./js/app/sync.js", "./js/app/events.js", "./js/app/boot.js", "./js/firebase.js", "./jadwali-logo.jpg", "./favicon.svg", "./manifest.webmanifest", "./apple-touch-icon.png", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png"];
 let calendarIcs = "";
 
 self.addEventListener("install", (event) => {
@@ -101,7 +101,8 @@ self.addEventListener("push", (event) => {
       dir: "rtl",
       tag: data.tag || "jadwali",
       renotify: true,
-      data: { url: sameOrigin(data.url || "./") },
+      // إشعار الإعلان بيفتح صفحة الإعلانات على طول (السيرفر بيبعت "./")
+      data: { url: sameOrigin(String(data.tag || "").startsWith("ann-") && (!data.url || data.url === "./") ? "./#/news" : data.url || "./") },
     }),
   );
 });

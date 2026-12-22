@@ -32,7 +32,7 @@ function icon(name, size = 20) {
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 }
 const NAV_GROUPS = [
-  ["", ["home"]],
+  ["", ["home", "reports"]],
   ["الجداول", ["sections", "classes", "lectures", "exams", "export", "holidays"]],
   ["المحتوى", ["notices", "about", "assistant", "groups", "push"]],
   ["النظام", ["settings", "users", "log", "insights"]],
@@ -51,8 +51,10 @@ function pageTitle() {
 
 function nav() {
   const labels = Object.fromEntries(NAV);
+  const open = state.reportGroups.length;
+  const badge = (id) => (id === "reports" && open ? `<i class="nav-badge" aria-label="${open} مفتوح">${open > 99 ? "99+" : open}</i>` : "");
   document.getElementById("nav").innerHTML = NAV_GROUPS.map(([title, ids]) => {
-    const items = ids.filter(navAllowed).map((id) => `<button type="button" data-panel="${id}" class="${state.panel === id ? "on" : ""}">${icon(id)}<span>${labels[id]}</span></button>`);
+    const items = ids.filter(navAllowed).map((id) => `<button type="button" data-panel="${id}" class="${state.panel === id ? "on" : ""}">${icon(id)}<span>${labels[id]}</span>${badge(id)}</button>`);
     if (!items.length) return "";
     return `<div class="nav-group">${title ? `<p class="nav-title">${title}</p>` : ""}${items.join("")}</div>`;
   }).join("");
@@ -78,6 +80,7 @@ function home() {
       </div>
       <span class="pill ${published ? "ok" : "warn"}"><i></i>${published ? "النشر شغّال" : "النشر متوقف"}</span>
     </div>
+    ${reportsBanner()}
     <div class="stats">
       ${card("sections", "الشعب", visibleSections().length)}
       ${card("classes", "الفصول", visibleClasses().length)}
@@ -146,22 +149,29 @@ function classesPanel() {
   return `<p class="kicker">الفصول</p><h1>الفصول</h1><p class="lead">كل فرقة مقفولة، وجواها شعبها. افتح الشعبة عشان تعدّل الفصل أو تحذفه.</p>${form}${blocks || `<p class="muted">لسه مفيش فصول.</p>`}`;
 }
 
-function lecturesPanel() {
-  const row = state.edit?.kind === "lectures" ? state.edit.row : {};
-  const form = isStaff() ? `<form data-save="lectures">
+// ميعاد مش من المواعيد الثابتة بيفضل زي ما هو في القايمة، بدل ما يتغيّر لأول ميعاد من غير ما حد ياخد باله
+function timeOptions(value) {
+  return (value && !TIMES.includes(value) ? [value, ...TIMES] : TIMES).map((time) => [time, time]);
+}
+function lectureForm(row, submit = "") {
+  return `<form data-save="lectures">
       <input type="hidden" name="id" value="${esc(row.id || "")}" />
       <label>الفصل<select name="class_id" required>${options(visibleClasses().map((item) => [item.id, classLabel(item)]), row.class_id, "اختار فصل")}</select></label>
       <label>اليوم<select name="day">${options(DAYS.map((day) => [day, day]), row.day || DAYS[0])}</select></label>
-      <label>من<select name="start_time">${options(TIMES.map((time) => [time, time]), row.start_time || TIMES[0])}</select></label>
+      <label>من<select name="start_time">${options(timeOptions(row.start_time), row.start_time || TIMES[0])}</select></label>
       ${field("المادة", "subject", row.subject, "required")}
       ${field("الدكتور", "instructor", row.instructor)}
       ${field("القاعة", "room", row.room)}
       <label>الحالة<select name="status">${options([["active", "عادية"], ["cancelled", "اتلغت"], ["moved", "اتأجلت"]], row.status || "active")}</select></label>
-      <label>اليوم الجديد<select name="moved_day">${options(DAYS.map((day) => [day, day]), row.moved_day || row.day || DAYS[0])}</select></label>
-      <label>الميعاد الجديد<select name="moved_start">${options(TIMES.map((time) => [time, time]), row.moved_start || row.start_time || TIMES[0])}</select></label>
+      <label>اليوم الجديد<select name="moved_day">${row.askMoved ? options(DAYS.map((day) => [day, day]), row.moved_day, "اختار اليوم") : options(DAYS.map((day) => [day, day]), row.moved_day || row.day || DAYS[0])}</select></label>
+      <label>الميعاد الجديد<select name="moved_start">${row.askMoved ? options(timeOptions(row.moved_start), row.moved_start, "اختار الميعاد") : options(timeOptions(row.moved_start || row.start_time), row.moved_start || row.start_time || TIMES[0])}</select></label>
       ${field("ملاحظة للطالب", "note", row.note, "placeholder=\"مثال: المحاضرة اتلغت الأسبوع ده\"")}
-      <div class="row"><button class="btn" type="submit">${row.id ? "حفظ التعديل" : "إضافة محاضرة"}</button></div>
-    </form>` : "";
+      <div class="row"><button class="btn" type="submit">${submit || (row.id ? "حفظ التعديل" : "إضافة محاضرة")}</button></div>
+    </form>`;
+}
+function lecturesPanel() {
+  const row = state.edit?.kind === "lectures" ? state.edit.row : {};
+  const form = isStaff() ? lectureForm(row) : "";
   const sections = new Map();
   state.lectures.forEach((item) => {
     const klass = state.classes.find((rowItem) => rowItem.id === item.class_id);
@@ -188,9 +198,8 @@ function lecturesPanel() {
   return `<p class="kicker">المحاضرات</p><h1>جدول المحاضرات</h1><p class="lead">كل شعبة مقفولة، وجواها فصولها. افتح الشعبة عشان تعدّل أو تحذف.</p>${form}${blocks || `<p class="muted">لسه مفيش محاضرات.</p>`}`;
 }
 
-function examsPanel() {
-  const row = state.edit?.kind === "exams" ? state.edit.row : {};
-  const form = isStaff() ? `<form data-save="exams">
+function examForm(row, submit = "") {
+  return `<form data-save="exams">
       <input type="hidden" name="id" value="${esc(row.id || "")}" />
       ${field("العنوان", "title", row.title, "required")}
       ${field("المادة", "subject", row.subject)}
@@ -201,8 +210,12 @@ function examsPanel() {
       ${field("إلى", "end_time", row.end_time)}
       ${field("القاعة", "room", row.room)}
       <label>ملاحظة<textarea name="notes">${esc(row.notes || "")}</textarea></label>
-      <div class="row"><button class="btn" type="submit">${row.id ? "حفظ التعديل" : "إضافة امتحان"}</button></div>
-    </form>` : "";
+      <div class="row"><button class="btn" type="submit">${submit || (row.id ? "حفظ التعديل" : "إضافة امتحان")}</button></div>
+    </form>`;
+}
+function examsPanel() {
+  const row = state.edit?.kind === "exams" ? state.edit.row : {};
+  const form = isStaff() ? examForm(row) : "";
   const rows = state.exams.filter((item) => !item.section_id || owns(item.section_id)).map((item) => `<tr><td>${esc(item.title)}</td><td>${esc(item.exam_date || "—")} · ${esc(item.start_time || "")}</td><td>${esc(sectionMeta(item.section_id).title)} ${item.section_id ? yearTag(item.section_id) : "كل الشعب"}</td><td>${actions("exams", item.id)}</td></tr>`).join("");
   return `<p class="kicker">الامتحانات</p><h1>جدول الامتحانات</h1>${form}${table(["الامتحان", "الموعد", "الشعبة", ""], rows)}`;
 }
@@ -258,13 +271,20 @@ function noticesPanel() {
       <label>مين يشوفه<select name="audience">${options([["all", "كل الطلبة"], ["section", "شعبة محددة"], ["class", "فصل محدد"]], row.audience || "all")}</select></label>
       <label>الشعبة<select name="section_id">${options(state.sections.map((item) => [item.id, `${item.year_label} · ${item.title}`]), row.section_id, "كل الشعب")}</select></label>
       ${field("رقم الفصل", "class_number", row.class_number, "placeholder=\"سيبّه فاضي لو الإعلان للشعبة كلها\"")}
+      <label class="check"><input type="checkbox" name="pinned" ${row.pinned ? "checked" : ""} /> ثبّت الإعلان: يفضل ظاهر فوق في يوم الطالب لحد ما تشيل التثبيت أو ميعاده يخلص</label>
+      <label>آخر يوم يظهر فيه<input type="date" name="expires_on" value="${esc(cairoDate(row.expires_at))}" min="${esc(cairoDate(new Date()))}" /></label>
+      <p class="muted">سيبه فاضي لو الإعلان مالوش ميعاد. بعد آخر اليوم ده بتوقيت القاهرة الإعلان بيختفي من عند الطلبة لوحده، وبيفضل هنا في اللوحة.</p>
       <label class="check"><input type="checkbox" name="published" ${row.published === false ? "" : "checked"} /> ظاهر للطلبة</label>
       <label class="check"><input type="checkbox" name="push" ${row.id ? "" : "checked"} /> ابعت إشعار للطلبة بعد الحفظ</label>
       <div class="row"><button class="btn" type="submit">${row.id ? "حفظ الإعلان" : "نشر الإعلان"}</button></div>
     </form>` : "";
   const rows = state.announcements.map((item) => {
     const who = item.audience === "class" ? `${sectionTitle(item.section_id)} · فصل ${item.class_number}` : item.audience === "section" ? sectionTitle(item.section_id) : "كل الطلبة";
-    return `<tr><td>${esc(item.title)}</td><td>${esc(who)}</td><td>${item.published ? "ظاهر" : "مخفي"}</td><td>${actions("announcements", item.id)}${item.published && isSuper() ? ` <button type="button" class="ghost" data-push="ann" data-id="${esc(item.id)}">ابعت إشعار</button>` : ""}</td></tr>`;
+    const expired = !!item.expires_at && Date.parse(item.expires_at) <= Date.now();
+    const status = [item.published ? (expired ? "ميعاده خلص" : "ظاهر") : "مخفي"];
+    if (item.pinned) status.push("مثبّت");
+    if (item.expires_at && !expired) status.push(`لحد ${cairoDate(item.expires_at)}`);
+    return `<tr><td>${esc(item.title)}</td><td>${esc(who)}</td><td>${esc(status.join(" · "))}</td><td>${actions("announcements", item.id)}${item.published && !expired && isSuper() ? ` <button type="button" class="ghost" data-push="ann" data-id="${esc(item.id)}">ابعت إشعار</button>` : ""}</td></tr>`;
   }).join("");
   return `<p class="kicker">التنبيهات</p><h1>الإعلانات</h1>
     <p class="lead">تقدر تنشر إعلان لكل الطلبة، أو لشعبة، أو لفصل واحد. الاتنين بيشتغلوا مع بعض.</p>
@@ -630,6 +650,7 @@ function draw() {
   if (["users", "about", "assistant", "notices", "log"].includes(state.panel) && !isSuper()) state.panel = "home";
   if (state.panel === "insights" && !canSettings()) state.panel = "home";
   if (state.panel === "push" && !isStaff()) state.panel = "home";
+  state.reportGroups = reportGroups();
   nav();
   document.title = `${pageTitle()} — جدولي`;
   closeMenu();
@@ -648,17 +669,27 @@ function draw() {
 function openEditSheet(screen) {
   document.body.classList.remove("sheet-open");
   const row = state.edit?.row;
-  if (!row || (state.edit.kind !== "kb" && !row.id)) return;
+  // reports = التعديل مفتوح من بلاغ، وممكن يكون إضافة محاضرة ناقصة (من غير id)
+  const { reports, title, hints = [], notes = [], changed = [], focus = "" } = state.edit || {};
+  if (!row || (state.edit.kind !== "kb" && !row.id && !reports)) return;
   const form = screen.querySelector(`form[data-save="${state.edit.kind}"]`);
   if (!form) return;
   form.classList.add("sheet");
   form.setAttribute("role", "dialog");
   form.setAttribute("aria-modal", "true");
-  form.setAttribute("aria-label", "تعديل");
-  form.insertAdjacentHTML("afterbegin", `<div class="sheet-head"><div><p class="kicker">${esc(pageTitle())}</p><h2>تعديل البيانات</h2></div><button type="button" class="icon-btn" data-edit-cancel aria-label="إغلاق">${icon("close", 18)}</button></div>`);
+  form.setAttribute("aria-label", title || "تعديل");
+  // الخانة المقصودة في البلاغ، والتنبيهات بتظهر فوقها على طول
+  const spot = form.elements[focus]?.closest("label") || null;
+  if (hints.length || notes.length) {
+    (spot || form).insertAdjacentHTML(spot ? "beforebegin" : "afterbegin", `<div class="rep-hint">${hints.map((text) => `<p>${esc(text)}</p>`).join("")}${notes.length ? `<ul class="rep-notes">${notes.map((text) => `<li dir="auto">${esc(text)}</li>`).join("")}</ul>` : ""}</div>`);
+  }
+  form.insertAdjacentHTML("afterbegin", `<div class="sheet-head"><div><p class="kicker">${esc(pageTitle())}</p><h2>${esc(title || "تعديل البيانات")}</h2></div><button type="button" class="icon-btn" data-edit-cancel aria-label="إغلاق">${icon("close", 18)}</button></div>`);
   form.insertAdjacentHTML("afterend", `<button type="button" class="sheet-scrim" data-edit-cancel aria-label="إغلاق"></button>`);
   document.body.classList.add("sheet-open");
-  form.querySelector("input:not([type=hidden]):not([readonly]), select, textarea")?.focus({ preventScroll: true });
+  // الخانات اللي البلاغ غيّرها بتتعلّم عشان تتراجع قبل الحفظ
+  changed.forEach((name) => form.elements[name]?.closest("label")?.classList.add("rep-changed"));
+  (form.elements[focus] || form.querySelector("input:not([type=hidden]):not([readonly]), select, textarea"))?.focus({ preventScroll: true });
+  spot?.scrollIntoView({ block: "center" });
 }
 
 async function reload(message) {

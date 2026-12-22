@@ -41,11 +41,13 @@ async function touchClass(classId) {
 async function saveLecture(form) {
   const id = valueOf(form, "id");
   const start = valueOf(form, "start_time");
+  const linked = linkedReports("lectures");
+  const before = state.lectures.find((item) => item.id === id);
   const payload = {
     class_id: valueOf(form, "class_id"),
     day: valueOf(form, "day"),
     start_time: start,
-    end_time: TIME_END[start] || "",
+    end_time: TIME_END[start] || (before?.start_time === start ? before.end_time : "") || "",
     subject: clip(valueOf(form, "subject"), 120),
     instructor: clip(valueOf(form, "instructor"), 80),
     room: clip(valueOf(form, "room"), 40),
@@ -56,12 +58,21 @@ async function saveLecture(form) {
   };
   const sectionId = state.classes.find((item) => item.id === payload.class_id)?.section_id;
   if (!owns(sectionId)) return;
+  // بلاغ «اتأجلت» من غير ميعاد جديد: لازم يتختار، والنموذج يفضل زي ما هو
+  if (payload.status === "moved" && (!payload.moved_day || !payload.moved_start)) {
+    UI.toast("اختار اليوم الجديد والميعاد الجديد للمحاضرة المتأجلة.", "error", { id: "admin-note" });
+    form.elements[payload.moved_day ? "moved_start" : "moved_day"]?.focus();
+    return;
+  }
+  // لو الحفظ فشل، الكلام المكتوب يفضل في النموذج
+  if (linked.length) state.edit.row = { ...state.edit.row, ...payload };
   const saved = await write(id ? client.from("lectures").update(payload).eq("id", id) : client.from("lectures").insert(payload));
   if (!saved) return;
+  const closed = await closeLinkedReports(linked);
   await touchClass(payload.class_id);
   await markPublished();
   await log(id ? "تعديل" : "إضافة", "محاضرة", payload.subject);
-  await reload("المحاضرة اتحفظت وظهرت في جدول الفصل.");
+  await reload(`المحاضرة اتحفظت وظهرت في جدول الفصل.${closed}`);
 }
 async function saveHoliday(form) {
   if (!canSettings()) return;
@@ -73,6 +84,7 @@ async function saveHoliday(form) {
 }
 async function saveExam(form) {
   const id = valueOf(form, "id");
+  const linked = linkedReports("exams");
   const payload = {
     title: clip(valueOf(form, "title"), 120),
     subject: clip(valueOf(form, "subject"), 120),
@@ -85,11 +97,13 @@ async function saveExam(form) {
     notes: clip(valueOf(form, "notes"), 200),
   };
   if (payload.section_id && !owns(payload.section_id)) return;
+  if (linked.length) state.edit.row = { ...state.edit.row, ...payload };
   const saved = await write(id ? client.from("exams").update(payload).eq("id", id) : client.from("exams").insert(payload));
   if (!saved) return;
+  const closed = await closeLinkedReports(linked);
   await markPublished();
   await log(id ? "تعديل" : "إضافة", "امتحان", payload.title);
-  await reload("الامتحان اتحفظ وظهر في صفحة الامتحانات.");
+  await reload(`الامتحان اتحفظ وظهر في صفحة الامتحانات.${closed}`);
 }
 async function writeKb(entries, message) {
   const text = entries.map((item) => `${item.q.replace(/\|/g, "/")} | ${item.a}`).join("\n");
@@ -212,7 +226,15 @@ async function saveNotice(form) {
     audience: ["all", "section", "class"].includes(valueOf(form, "audience")) ? valueOf(form, "audience") : "all",
     section_id: valueOf(form, "audience") === "all" ? null : (valueOf(form, "section_id") || null),
     class_number: valueOf(form, "audience") === "class" ? clip(valueOf(form, "class_number"), 12) : "",
+    pinned: !!form.querySelector("[name=pinned]")?.checked,
+    expires_at: cairoDayEnd(valueOf(form, "expires_on")),
   };
+  if (valueOf(form, "expires_on") && valueOf(form, "expires_on") < cairoDate(new Date())) {
+    state.note = "آخر يوم يظهر فيه الإعلان فات. اختار النهاردة أو يوم بعده، أو سيبه فاضي.";
+    state.bad = true;
+    draw();
+    return;
+  }
   if (payload.audience !== "all" && !payload.section_id) {
     state.note = "اختار الشعبة، أو خلّي الإعلان لكل الطلبة.";
     state.bad = true;
@@ -310,6 +332,7 @@ async function archiveTerm(nextTerm) {
   const wiped = await wipeRows("exams") || await wipeRows("announcements") || await wipeRows("holidays") || await wipeRows("lectures");
   if (wiped) return fail(wiped);
   await client.from("push_queue").delete().not("id", "is", null);
+  await ignoreAllReports();
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
   const settings = await client.from("settings").update({
     term: nextTerm,
